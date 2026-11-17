@@ -297,7 +297,7 @@ def accounts_of(profile_id: int) -> list[dict]:
     if db is None:
         return []
     rows = db.query(
-        "SELECT a.id, a.label, a.status, a.disabled, d.host FROM account a "
+        "SELECT a.id, a.label, a.status, a.disabled, a.cookie_expires_at, d.host FROM account a "
         " JOIN domain d ON d.id = a.domain_id "
         "WHERE a.profile_id = ? ORDER BY d.host, a.label", (int(profile_id),))
     return [dict(row) for row in rows]
@@ -717,20 +717,70 @@ def add_account_with_state(profile_id: int, host: str, label: str,
         return None
     conn = db.connection()
     now = store.now_ms()
+    expires_ms = state_file_expiry_ms(storage_state_path, host)
     with conn:
         conn.execute("INSERT OR IGNORE INTO domain(host, created_at) VALUES (?, ?)", (host, now))
         domain_id = conn.execute("SELECT id FROM domain WHERE host = ?", (host,)).fetchone()["id"]
+        # Hạn tính lại mỗi lần lưu: state mới thay state cũ thì ngày cũ không còn
+        # đúng, và state toàn cookie opaque thì phải XOÁ ngày chứ không giữ lại.
         conn.execute(
-            "INSERT INTO account(profile_id, domain_id, label, storage_state_path, created_at)"
-            " VALUES (?, ?, ?, ?, ?)"
+            "INSERT INTO account(profile_id, domain_id, label, storage_state_path,"
+            "  cookie_expires_at, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(profile_id, domain_id, label)"
-            " DO UPDATE SET storage_state_path = excluded.storage_state_path, disabled = 0",
-            (int(profile_id), domain_id, label, storage_state_path, now))
+            " DO UPDATE SET storage_state_path = excluded.storage_state_path,"
+            "  cookie_expires_at = excluded.cookie_expires_at, disabled = 0",
+            (int(profile_id), domain_id, label, storage_state_path, expires_ms, now))
         row = conn.execute(
             "SELECT a.id, a.label, d.host FROM account a JOIN domain d ON d.id = a.domain_id"
             " WHERE a.profile_id = ? AND a.domain_id = ? AND a.label = ?",
             (int(profile_id), domain_id, label)).fetchone()
     return dict(row) if row else None
+
+
+def state_file_expiry_ms(path, host: str = "") -> int | None:
+    """Hạn phiên (epoch ms) đoán từ file storage_state; None khi không rõ."""
+    import json
+
+    from .providers.web_cookie import storage_state_expiry
+
+    try:
+        state = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    exp = storage_state_expiry(state if isinstance(state, dict) else {}, host)
+    return int(exp * 1000) if exp is not None else None
+
+
+def import_cookie_account(profile_id: int, host: str, label: str, cookie: str,
+                          recipes_dir: Path, cookie_name: str = "",
+                          local_storage: dict | None = None) -> dict | None:
+    """Account từ cookie người dùng dán: ghi storage_state rồi gắn vào profile.
+
+    Profile tự seed cookie từ file này ở lần mở kế tiếp (như login qua cửa sổ).
+    Ném ValueError khi cookie rỗng/hỏng.
+    """
+    import json
+
+    from . import accounts as accounts_mod
+    from .providers.web_cookie import header_to_storage_state, normalize_session_cookie
+
+    header = normalize_session_cookie(cookie, cookie_name)
+    if not header and not local_storage:
+        raise ValueError("cookie rỗng")
+    if header and "=" not in header:
+        raise ValueError("cookie là giá trị trần — điền cookie_name hoặc dán cả Cookie header")
+    state = header_to_storage_state(header, host, local_storage)
+    if not state["cookies"] and not state["origins"]:
+        raise ValueError("không đọc được cookie nào")
+    target = accounts_mod.account_path(Path(recipes_dir), host, label)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    item = add_account_with_state(profile_id, host, label, str(target))
+    if item is not None:
+        item["cookie_expires_at"] = state_file_expiry_ms(target, host)
+        item["cookies"] = len(state["cookies"])
+    return item
 
 
 def account_blockers(account_id: int) -> list[str]:

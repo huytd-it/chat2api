@@ -1089,7 +1089,8 @@ def register_admin(app: FastAPI, admin) -> None:
                            ComboCreateRequest, ComboUpdateRequest, IntegrateRequest,
                            OpenAIProviderCreateRequest, OpenAIProviderUpdateRequest,
                            GoogleIdentityRequest, GoogleLoginRequest, GoogleSitesRequest,
-                           ProfileAccountRequest, ProfileCloneRequest, ProfileCreateRequest,
+                           ProfileAccountRequest, ProfileCookieAccountRequest,
+                           ProfileCloneRequest, ProfileCreateRequest,
                            ProfileImportRequest, ProfileRemoteListRequest,
                            ProfileOpenRequest, ProfileUpdateRequest, RecipeAnalyzeRequest,
                            RecipeManualSpec, RecordRequest, RecordSegmentRequest,
@@ -1740,6 +1741,34 @@ def register_admin(app: FastAPI, admin) -> None:
         item = await asyncio.to_thread(profiles.add_account, row["id"], host, label)
         applog.log(f"account: gắn {host}/{label} vào profile '{row['name']}'")
         return {"ok": True, "account": item}
+
+    @admin.post("/profiles/{ident}/accounts/cookie")
+    async def profile_add_cookie_account(ident: str, body: ProfileCookieAccountRequest,
+                                         request: Request):
+        """Nhập account bằng cookie dán từ DevTools/cookie-editor.
+
+        Cookie được ghi thành storage_state và seed vào profile ở lần mở kế tiếp;
+        profile đang mở thì phải đóng rồi mở lại mới nhận.
+        """
+        row = await _profile_or_404(ident)
+        host = body.domain.strip().lower()
+        if not accounts.valid_domain(host):
+            raise OpenAIError(400, "invalid_domain", "Domain không hợp lệ")
+        label = (body.label or "").strip() or "main"
+        if not accounts.valid_name(label):
+            raise OpenAIError(400, "invalid_account_name",
+                              "Nhãn account chỉ được gồm chữ thường, số và dấu -")
+        try:
+            item = await asyncio.to_thread(
+                profiles.import_cookie_account, row["id"], host, label, body.cookie,
+                cfg.recipes_dir, body.cookie_name.strip(), body.local_storage)
+        except ValueError as error:
+            raise OpenAIError(400, "invalid_cookie", str(error))
+        # Không log giá trị cookie — chỉ số lượng và hạn.
+        applog.log(f"account: nhập cookie {host}/{label} vào profile '{row['name']}' "
+                   f"({(item or {}).get('cookies', 0)} cookie)")
+        reopen = request.app.state.pool.open_context(row["name"]) is not None
+        return {"ok": True, "account": item, "reopen_required": reopen}
 
     @admin.delete("/profiles/{ident}/accounts/{account_id}")
     async def profile_remove_account(ident: str, account_id: int):

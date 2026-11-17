@@ -36,3 +36,24 @@ login:
   strategy: round_robin
   quota: 50
 keep_context: true
+# Đọc câu trả lời qua API lịch sử hội thoại thay cho DOM/nút Copy.
+# Kiểm chứng 2026-11-16 (codex003): ListMessages trả tin MỚI NHẤT ĐỨNG ĐẦU
+# [assistant, user, system]; status xong = MESSAGE_STATUS_COMPLETED (user cũng
+# có status này nên phải đòi role=assistant, không thì trả nhầm chính prompt).
+api:
+  url_vars:
+    chat_id: '/chat/([0-9a-fA-F-]+)'
+  poll:
+    url: /apiv2/kimi.chat.v1.ChatService/ListMessages
+    method: POST
+    headers:
+      Authorization: Bearer {{ls:access_token}}
+      Content-Type: application/json
+    body:
+      chat_id: '{{chat_id}}'
+    interval_ms: 1500
+    fresh: messages.[^role=assistant].id
+    done:
+      - {path: messages.0.role, equals: assistant}
+      - {path: messages.0.status, equals: MESSAGE_STATUS_COMPLETED}
+  result: messages.0.blocks.*.text.content

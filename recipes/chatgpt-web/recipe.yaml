@@ -38,3 +38,29 @@ new_chat:
   selector: '#app-shell-sidebar > div:nth-of-type(2) > div > div > div > nav > div
     > div > div > button'
 keep_context: true
+# Đọc câu trả lời qua API lịch sử hội thoại thay cho DOM/nút Copy — nhận markdown
+# gốc, không phụ thuộc clipboard. Prompt vẫn gửi qua giao diện (POST cần token
+# sentinel/PoW); chỉ câu trả lời lấy qua poll. Flow ảnh vẫn dùng khối response
+# của flow image ở trên.
+# Kiểm chứng 2026-11-16 (codex002): trang gọi đúng URL này; thiếu Bearer thì API
+# trả 404 "Log in to view this conversation" → token lấy từ /api/auth/session.
+# messages là list phẳng [system, user, system, assistant]; tin cuối là
+# assistant + finished_successfully + end_turn=true khi xong.
+api:
+  url_vars:
+    chat_id: '/c/([0-9a-fA-F-]{36})'
+  vars:
+    token:
+      url: /api/auth/session
+      path: accessToken
+  poll:
+    url: /backend-api/conversations/{{chat_id}}?num_turns=10&include_has_versions=true
+    headers:
+      Authorization: Bearer {{token}}
+    interval_ms: 1500
+    fresh: messages.[author.role=assistant].id
+    done:
+      - {path: messages.-1.author.role, equals: assistant}
+      - {path: messages.-1.status, equals: finished_successfully}
+      - {path: messages.-1.end_turn, equals: true}
+  result: messages.-1.content.parts.0

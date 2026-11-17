@@ -23,6 +23,44 @@ response:
     # đủ nên request luôn rớt timeout. Nâng lên 300s như gemini-web/qwen-web.
     quiet_ms: 600
     timeout_ms: 300000
+# Đọc câu trả lời qua API lịch sử thay cho DOM/nút Copy.
+# Kiểm chứng 2026-11-16 (codex003): mở lại /chat/<id> thì trang gọi
+# POST /im/chain/single (cmd 3100); tin MỚI NHẤT đứng đầu, bot có user_type=2,
+# nội dung nằm trong content_block[].content.text_block.text, block cuối có
+# is_finish=true khi viết xong. Header Agw-Js-Conv: str bắt buộc như trang gửi.
+api:
+  url_vars:
+    conv_id: '/chat/(\d{6,})'
+  poll:
+    url: /im/chain/single?version_code=20800&language=en&device_platform=web&doubao_device_platform=web&aid=495671&real_aid=495671&pkg_type=release_version&samantha_web=1&web_platform=browser
+    method: POST
+    headers:
+      Agw-Js-Conv: str
+      # Thiếu "; encoding=utf-8" thì site trả status_code 712012002 不支持编码类型.
+      Content-Type: application/json; encoding=utf-8
+    body:
+      cmd: 3100
+      uplink_body:
+        pull_singe_chain_uplink_body:
+          conversation_id: '{{conv_id}}'
+          anchor_index: 9007199254740991
+          conversation_type: 3
+          direction: 1
+          limit: 4
+          ext: {}
+          filter: {index_list: []}
+          option: {lazy_load_strategy: 0}
+      sequence_id: '{{uuid}}'
+      channel: 2
+      version: '1'
+    interval_ms: 1500
+    # Lỗi nghiệp vụ trả HTTP 200 nhưng status_code khác 0 (thành công: 0 / "OK").
+    fail: {path: status_code, not_equals: 0}
+    fresh: downlink_body.pull_singe_chain_downlink_body.messages.[^user_type=2].message_id
+    done:
+      - {path: downlink_body.pull_singe_chain_downlink_body.messages.0.user_type, equals: 2}
+      - {path: downlink_body.pull_singe_chain_downlink_body.messages.0.content_block.-1.is_finish, equals: true}
+  result: downlink_body.pull_singe_chain_downlink_body.messages.0.content_block.*.content.text_block.text
 models:
 - id: dola-pro
 login:

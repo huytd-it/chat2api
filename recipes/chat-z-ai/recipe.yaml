@@ -72,3 +72,35 @@ login:
   strategy: round_robin
   quota: 50
 keep_context: true
+# Đọc câu trả lời qua API thay cho DOM/nút Copy.
+# Kiểm chứng 2026-11-16 (codex003): mở lại /c/<id> thì trang gọi
+# GET /api/v1/chats/<id> (cây history, currentId) rồi POST .../messages/batch
+# {ids:[...]} → data.<id>.{role, content, done, error}. currentId đổi từ tin
+# user sang tin assistant sau khi gửi nên hỏi lại mỗi vòng (refresh).
+# Lỗi của site (vd 429 "concurrent conversation limit") nằm ở data.<id>.error.
+# Câu trả lời KHÔNG ở `content` (null) mà ở content_blocks[] có phase=answer;
+# block thinking/tool có phase khác nên bị lọc bỏ.
+api:
+  url_vars:
+    chat_id: '/c/([0-9a-f-]{36})'
+  vars:
+    msg_id:
+      url: /api/v1/chats/{{chat_id}}
+      headers:
+        Authorization: Bearer {{ls:token}}
+      path: chat.history.currentId
+      refresh: true
+  poll:
+    url: /api/v1/chats/{{chat_id}}/messages/batch
+    method: POST
+    headers:
+      Authorization: Bearer {{ls:token}}
+    body:
+      ids: ['{{msg_id}}']
+    interval_ms: 1500
+    fresh: data.{{msg_id}}.id
+    done:
+      - {path: 'data.{{msg_id}}.role', equals: assistant}
+      - {path: 'data.{{msg_id}}.done', equals: true}
+  error: data.{{msg_id}}.error.detail
+  result: data.{{msg_id}}.content_blocks.[*phase=answer].content

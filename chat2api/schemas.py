@@ -394,6 +394,19 @@ class ProfileAccountRequest(BaseModel):
     label: str = ""
 
 
+class ProfileCookieAccountRequest(BaseModel):
+    """Nhập account bằng cookie copy từ DevTools thay vì đăng nhập trong cửa sổ.
+
+    `cookie`: Cookie header, `name=value`, giá trị trần hoặc JSON của
+    cookie-editor. `local_storage`: token site giữ ở localStorage (Kimi, Qwen…).
+    """
+    domain: str
+    label: str = ""
+    cookie: str = ""
+    cookie_name: str = ""   # tên cookie khi `cookie` là giá trị trần
+    local_storage: dict[str, str] | None = None
+
+
 class GoogleIdentityRequest(BaseModel):
     """Tài khoản Google của một profile. Secret gửi rỗng/None = giữ giá trị cũ;
     muốn xoá thì bật `clear_*`."""

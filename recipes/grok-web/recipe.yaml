@@ -1,7 +1,9 @@
 slug: grok-web
 url: https://grok.com/
 prompt:
-  input_selector: '[aria-label="Ask Grok anything"]'
+  # 2026-11-16: composer là tiptap ProseMirror, aria-label đổi thành "Message
+  # Grok" (trước là "Ask Grok anything") — neo class tiptap cho bền hơn chữ.
+  input_selector: '.tiptap.ProseMirror[contenteditable="true"]'
   input_mode: fill
   submit: Enter
 response:
@@ -26,3 +28,23 @@ login:
   strategy: round_robin
   quota: 50
 keep_context: true
+# Đọc câu trả lời qua API thay cho DOM/nút Copy.
+# Kiểm chứng 2026-11-16 (codex003): GET /conversations/{id} chỉ có metadata,
+# nội dung nằm ở POST .../load-responses. Sau khi gửi, URL trang thành
+# /c/<chat_id>?rid=<responseId của câu trả lời> nên đọc thẳng response đó.
+# partial=false là đã viết xong.
+api:
+  url_vars:
+    chat_id: '/c/([0-9a-f-]{36})'
+    rid: '[?&]rid=([0-9a-f-]{36})'
+  poll:
+    url: /rest/app-chat/conversations/{{chat_id}}/load-responses
+    method: POST
+    body:
+      responseIds: ['{{rid}}']
+    interval_ms: 1500
+    fresh: responses.-1.responseId
+    done:
+      - {path: responses.-1.sender, equals: assistant}
+      - {path: responses.-1.partial, equals: false}
+  result: responses.-1.message
