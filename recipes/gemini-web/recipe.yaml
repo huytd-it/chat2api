@@ -8,7 +8,11 @@ response:
   done_signal:
     type: copy_button
     quiet_ms: 600
-    fallback_quiet_ms: 3000
+    # Log 2026-11-27/28: nút Copy không bao giờ được nhận ra, nên mọi request
+    # đều chốt theo đường lùi. 3000ms quá ngắn — Gemini dừng vài giây giữa các
+    # đoạn khi viết câu trả lời dài, bị cắt giữa chừng. Nâng lên 20s cho tới khi
+    # sửa được selector nút Copy.
+    fallback_quiet_ms: 20000
     timeout_ms: 300000
     scope: after
     use_copy_result: true

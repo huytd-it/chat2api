@@ -44,6 +44,10 @@ DEFAULT_COPY_BUTTON_SELECTOR = (
     "copy-button button"
 )
 
+# Trần tổng thời gian một câu trả lời khi text vẫn còn đổi (done_signal.max_ms
+# ghi đè). `timeout_ms` chỉ còn là thời gian chờ không có tiến triển.
+MAX_RESPONSE_MS = 30 * 60 * 1000
+
 LOGIN_STRATEGIES = {"round_robin", "fill_first"}
 
 # Mỗi mục: (env override, giá trị mặc định ms)
@@ -171,6 +175,9 @@ def validate_recipe(d: dict) -> list[str]:
         need("response.done_signal.type", ds.get("type") in DONE_SIGNALS)
     if ds.get("type") in {"selector_appear", "selector_disappear"}:
         need("response.done_signal.selector", bool(ds.get("selector")))
+    max_ms = ds.get("max_ms")
+    if max_ms is not None and (isinstance(max_ms, bool) or not isinstance(max_ms, int) or max_ms <= 0):
+        errs.append("invalid field: response.done_signal.max_ms (số nguyên > 0)")
     if ds.get("type") == "copy_button":
         # `selector` là tùy chọn: bỏ trống thì dùng DEFAULT_COPY_BUTTON_SELECTOR.
         if ds.get("scope") is not None and ds.get("scope") not in COPY_SCOPES:
@@ -2402,6 +2409,11 @@ class BrowserRecipe(AccountBroker, Provider):
             assignment.headed = self.resolve_headed(headed, target_profile)
         effective_headed = assignment.headed
         timeout_ms = int(ds.get("timeout_ms", 120000))
+        # `timeout_ms` là thời gian chờ KHÔNG có tiến triển, không phải tổng thời
+        # gian: câu trả lời dài (vài nghìn chữ) viết hết 5–10 phút là bình
+        # thường, cắt theo mốc cố định thì LLM còn đang viết đã báo timeout.
+        # Mỗi lần text đổi thì gia hạn, nhưng không quá trần `max_ms`.
+        max_ms = int(ds.get("max_ms") or max(timeout_ms, MAX_RESPONSE_MS))
         dtype = ds.get("type", "stable_text")
         # copy_button có tín hiệu dứt khoát nên chỉ cần chống nhiễu vài trăm ms,
         # không phải chờ hết khoảng "im lặng" dài như stable_text.
@@ -2430,6 +2442,7 @@ class BrowserRecipe(AccountBroker, Provider):
             else:
                 page = await self._acquire_page(ctx_key, storage_state, effective_headed)
             deadline = time.monotonic() + timeout_ms / 1000
+            hard_deadline = time.monotonic() + max_ms / 1000
             # Khởi tạo TRƯỚC try: finally ở cuối đọc biến này, mà exception có
             # thể ném ngay ở goto/_wait_chat_ready trước khi vòng poll gán nó —
             # UnboundLocalError ở đây đã che mất lỗi thật (selector gãy, trang
@@ -2547,6 +2560,14 @@ class BrowserRecipe(AccountBroker, Provider):
                 # provider, ghi vào self là cái sau đè lên cái trước.
                 while True:
                     if time.monotonic() > deadline:
+                        if time.monotonic() > hard_deadline:
+                            raise TimeoutError(
+                                f"recipe '{self.slug}' vượt trần {max_ms}ms, đã nhận "
+                                f"{len(last)} ký tự nhưng site chưa báo xong")
+                        if last.strip():
+                            raise TimeoutError(
+                                f"recipe '{self.slug}' timeout: {timeout_ms}ms không có chữ mới "
+                                f"và chưa thấy tín hiệu xong ({dtype}), đã nhận {len(last)} ký tự")
                         raise TimeoutError(f"recipe '{self.slug}' timeout sau {timeout_ms}ms")
                     if choice_sel and await self._pick_choice(page, choice_sel):
                         copy_since = None
@@ -2584,6 +2605,9 @@ class BrowserRecipe(AccountBroker, Provider):
                             yield text[len(last):]
                         last = text
                         stable_since = time.monotonic()
+                        # Còn ra chữ = LLM chưa xong: gia hạn, tới trần max_ms.
+                        deadline = min(hard_deadline,
+                                       max(deadline, stable_since + timeout_ms / 1000))
                     has_reply = bool(last.strip()) and last.strip() != prompt.strip()
                     quiet_for = ((time.monotonic() - stable_since) * 1000
                                  if stable_since is not None else 0)

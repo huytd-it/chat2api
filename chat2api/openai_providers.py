@@ -20,7 +20,7 @@ from . import store
 SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}$")
 RESERVED = {"gemini", "openai", "combo"}
 CAPABILITIES = {"chat", "image", "both"}
-MODEL_ID_RE = re.compile(r"[A-Za-z0-9._-]+$")
+MODEL_ID_RE = re.compile(r"[A-Za-z0-9._:+-/]+$")
 
 
 def valid_slug(slug: str) -> bool:
@@ -74,7 +74,7 @@ def validate(data: dict, is_update: bool = False) -> tuple[dict, list[str]]:
                     errs.append(f"models[{idx}].id không được rỗng")
                     continue
                 if not MODEL_ID_RE.fullmatch(mid):
-                    errs.append(f"models[{idx}].id chỉ gồm chữ, số, ., _, -")
+                    errs.append(f"models[{idx}].id chỉ gồm chữ, số, ., _, -, :, +, /")
                     continue
                 if mid in seen:
                     errs.append(f"models[{idx}].id trùng: {mid}")
@@ -186,6 +186,35 @@ def get_config(slug: str) -> dict | None:
         "models": [{"id": m["model_id"], "capability": m["capability"] or "chat"} for m in mrows],
         "stream": bool(row["stream"]),
     }
+
+
+def normalize_remote_models(data) -> list[dict]:
+    """Chuẩn hoá response `GET {base_url}/models` kiểu OpenAI thành list models.
+
+    Nhận cả `{"data": [{id...}]}` lẫn list trần. Bỏ id rỗng/không hợp lệ,
+    giữ thứ tự upstream, không trùng.
+    """
+    items = data.get("data") if isinstance(data, dict) else data
+    if isinstance(data, dict) and not isinstance(items, list):
+        # Một số gateway bọc thêm một cấp `data.data`.
+        inner = data.get("data")
+        if isinstance(inner, dict) and isinstance(inner.get("data"), list):
+            items = inner["data"]
+    if not isinstance(items, list):
+        raise ValueError("Upstream không trả danh sách models (thiếu `data[]`)")
+    out: list[dict] = []
+    seen: set[str] = set()
+    for raw in items:
+        mid = str(raw.get("id") if isinstance(raw, dict) else raw or "").strip()
+        if not mid or mid in seen:
+            continue
+        if not MODEL_ID_RE.fullmatch(mid):
+            continue
+        seen.add(mid)
+        out.append({"id": mid, "capability": "chat"})
+    if not out:
+        raise ValueError("Upstream không trả model nào dùng được")
+    return out
 
 
 def create_provider(data: dict) -> dict:

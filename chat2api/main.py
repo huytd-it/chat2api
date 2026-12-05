@@ -916,9 +916,13 @@ def create_app(cfg: Config) -> FastAPI:
                     except TrialLimitExceeded as e:
                         applog.log(f"chat: hết lượt dùng thử ({provider.slug}): {e}", "warn")
                         raise OpenAIError(403, "trial_limit_exceeded", str(e))
-                    except TimeoutError:
-                        rt.mark_failure(provider.slug, f"timeout sau {cfg_.recipe_timeout_ms}ms")
-                        applog.log(f"chat: timeout ({provider.slug})", "error")
+                    except TimeoutError as timeout_exc:
+                        # Lý do thật (recipe nào, timeout bao nhiêu, đã nhận bao
+                        # nhiêu chữ) nằm trong exception; cfg_.recipe_timeout_ms
+                        # không phải con số recipe đã dùng.
+                        reason = str(timeout_exc) or f"timeout sau {cfg_.recipe_timeout_ms}ms"
+                        rt.mark_failure(provider.slug, reason)
+                        applog.log(f"chat: timeout ({provider.slug}): {reason}", "error")
                         if sent["n"] > 0:
                             raise
                         if fallback_ok("timeout"):
@@ -927,7 +931,7 @@ def create_app(cfg: Config) -> FastAPI:
                             rt.mark_success(provider.slug)
                             return
                         raise OpenAIError(504, "recipe_timeout",
-                                          f"Không nhận được reply trong thời hạn ({cfg_.recipe_timeout_ms}ms)",
+                                          f"Không nhận được reply trong thời hạn: {reason}",
                                           "api_error")
                     except OpenAIError:
                         raise
@@ -1088,6 +1092,7 @@ def register_admin(app: FastAPI, admin) -> None:
     from .schemas import (AccountLoginRequest, AddAccountRequest, ApiKeyCreateRequest,
                            ComboCreateRequest, ComboUpdateRequest, IntegrateRequest,
                            OpenAIProviderCreateRequest, OpenAIProviderUpdateRequest,
+                           OpenAIModelDiscoverRequest,
                            GoogleIdentityRequest, GoogleLoginRequest, GoogleSitesRequest,
                            ProfileAccountRequest, ProfileCookieAccountRequest,
                            ProfileCloneRequest, ProfileCreateRequest,
@@ -2647,6 +2652,70 @@ def register_admin(app: FastAPI, admin) -> None:
                 "type": "openai",
             })
         return out
+
+    @admin.post("/openai/discover")
+    async def openai_discover(body: OpenAIModelDiscoverRequest):
+        """Lấy danh sách models từ upstream OpenAI-compatible (`GET {base_url}/models`).
+
+        Dùng cho dialog API Provider: khỏi nhập tay từng id, bấm là có danh
+        sách để chọn rồi lưu — model lưu xong xuất hiện trong `/v1/models`
+        nên combo chọn được ngay. `slug` để lấy base_url/key đã lưu khi đang
+        sửa (ô key để trống nghĩa là giữ key cũ).
+        """
+        import os as _os
+
+        from . import openai_providers as oap
+
+        base_url = (body.base_url or "").strip()
+        api_key = (body.api_key or "").strip()
+        api_key_env = (body.api_key_env or "").strip()
+        slug = (body.slug or "").strip().lower()
+        cfg = None
+        if slug:
+            cfg = await asyncio.to_thread(oap.get_config, slug)
+            if cfg is None:
+                raise OpenAIError(404, "not_found", f"OpenAI provider '{slug}' không tồn tại")
+            if not base_url:
+                base_url = str(cfg.get("base_url") or "").strip()
+            if not api_key or api_key == "***":
+                api_key = str(cfg.get("api_key") or "")
+            if not api_key_env:
+                api_key_env = str(cfg.get("api_key_env") or "")
+        if not base_url:
+            raise OpenAIError(400, "invalid_openai", "Thiếu base_url")
+        if not base_url.startswith(("http://", "https://")):
+            raise OpenAIError(400, "invalid_openai", "base_url phải là http/https URL hợp lệ")
+        key = api_key
+        if not key and api_key_env:
+            key = _os.environ.get(api_key_env, "")
+        import httpx as _httpx
+
+        headers = {"Accept": "application/json"}
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        try:
+            async with _httpx.AsyncClient(timeout=30) as client:
+                resp = await client.get(base_url.rstrip("/") + "/models", headers=headers)
+        except _httpx.HTTPError as e:
+            raise OpenAIError(502, "upstream_unreachable",
+                              f"Không kết nối được {base_url}/models: {e or type(e).__name__}")
+        if resp.status_code in (401, 403):
+            raise OpenAIError(401, "invalid_key", "Upstream từ chối key (401/403) — kiểm tra API key")
+        if resp.status_code == 404:
+            raise OpenAIError(502, "upstream_no_models",
+                              "Upstream không có endpoint GET /models (404) — nhập tay models")
+        if resp.status_code >= 400:
+            raise OpenAIError(502, "upstream_error",
+                              f"Upstream trả HTTP {resp.status_code}: {resp.text[:300]}")
+        try:
+            data = resp.json()
+        except ValueError:
+            raise OpenAIError(502, "upstream_error", "Upstream không trả JSON ở /models")
+        try:
+            models = oap.normalize_remote_models(data)
+        except ValueError as e:
+            raise OpenAIError(502, "upstream_error", str(e))
+        return {"models": models, "count": len(models)}
 
     @admin.get("/openai/{slug}")
     async def openai_detail(slug: str, request: Request):

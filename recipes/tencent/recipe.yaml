@@ -11,6 +11,9 @@ response:
     selector: div.agent-chat__toolbar__copy
     scope: after
     use_copy_result: true
+    # Mặc định 15s đứng yên là chốt — model suy nghĩ dừng lâu hơn thế.
+    fallback_quiet_ms: 30000
+    timeout_ms: 300000
 models:
 - id: default
 login:

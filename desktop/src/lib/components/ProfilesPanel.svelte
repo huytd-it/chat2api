@@ -4,7 +4,7 @@
   import { page } from "$app/state";
   import { apiKey, showToast } from "../stores";
   import { cooldowns, ensureProfiles, profiles, profilesError, profilesLoading, profilesMeta, refreshCooldowns, refreshProfiles, domains, ensureDomains, refreshDomains } from "../sync";
-  import { closeProfile, deleteDomain, deleteProfile, detectProfileDomains, exportProfile, openProfile, removeProfileAccount, type ProfileAccount, type ProfileInfo } from "../api";
+  import { closeProfile, deleteDomain, deleteProfile, detectProfileDomains, exportProfile, openProfile, removeProfileAccount, updateProfile, type ProfileAccount, type ProfileInfo } from "../api";
   import AccountDialog from "./AccountDialog.svelte";
   import AccountCooldownsPanel from "./AccountCooldownsPanel.svelte";
   import GoogleAuthPanel from "./GoogleAuthPanel.svelte";
@@ -26,7 +26,7 @@
   import * as Card from "$lib/components/ui/card";
   import * as Collapsible from "$lib/components/ui/collapsible";
   import * as AlertDialog from "$lib/components/ui/alert-dialog";
-  import { Browser, CaretDown, CircleNotch, FolderOpen, Plus, UploadSimple, UserCircle, WarningCircle, X } from "phosphor-svelte";
+  import { Browser, CaretDown, CircleNotch, Eye, EyeSlash, FolderOpen, Plus, UploadSimple, UserCircle, WarningCircle, X } from "phosphor-svelte";
 
   // Tab nằm trên URL để link "?tab=locks" từ bảng và nút Back đều đúng.
   const TABS = ["profiles", "domains", "locks"];
@@ -89,6 +89,25 @@
   const liveHosts = $derived(allSites.filter((h) => checkedDomains.has(h)));
   function bulkFromProfiles(action: BulkAction) { bulkRequest = { action, profileIds: liveProfileIds }; }
   function bulkFromDomains(action: BulkAction) { bulkRequest = { action, hosts: liveHosts }; }
+
+  let headlessBusy = $state(false);
+  // Chỉ gửi cho profile đang khác trạng thái; một profile lỗi không chặn các profile còn lại.
+  async function setHeadlessAll(on: boolean) {
+    const targets = $profiles.filter((p) => (p.headless === 1) !== on);
+    if (!targets.length) { showToast(on ? "Tất cả profile đã chạy ẩn." : "Tất cả profile đã hiện browser."); return; }
+    headlessBusy = true; panelError = "";
+    try {
+      const results = await Promise.allSettled(targets.map((p) => updateProfile($apiKey, p.id, { headless: on })));
+      const failed = results.filter((r) => r.status === "rejected").length;
+      const done = targets.length - failed;
+      const verb = on ? "chạy ẩn" : "hiện browser";
+      if (failed) panelError = `Đã đổi ${done}/${targets.length} profile sang ${verb}; ${failed} profile lỗi.`;
+      else showToast(`Đã đổi ${done} profile sang ${verb}.`);
+    } finally {
+      headlessBusy = false;
+      await refreshProfiles();
+    }
+  }
 
   let deleteHosts = $state<string[]>([]);
   let deletingDomains = $state(false);
@@ -287,6 +306,12 @@
     {#if selected}
       <div class="grid">
         <ProfilesBulkBar count={liveProfileIds.length} noun="profile" target="domain" onaction={bulkFromProfiles} onclear={() => (checkedProfiles = new Set())} />
+        <div class="flex flex-wrap items-center gap-1.5 px-4 pb-2 sm:px-6" role="toolbar" aria-label="Chạy ẩn cho tất cả profile">
+          <span class="mr-2 text-sm text-muted-foreground">Chạy ẩn cho tất cả profile:</span>
+          <Button variant="outline" size="sm" disabled={headlessBusy} onclick={() => setHeadlessAll(true)}><EyeSlash /> Bật</Button>
+          <Button variant="outline" size="sm" disabled={headlessBusy} onclick={() => setHeadlessAll(false)}><Eye /> Tắt</Button>
+          {#if headlessBusy}<CircleNotch class="animate-spin text-muted-foreground" size={16} />{/if}
+        </div>
         <ProfilesTable profiles={$profiles} activeId={selected.id} bind:checked={checkedProfiles} google={googleStates} onselect={select} />
 
         <div class="grid min-w-0 scroll-mt-2 content-start gap-5 border-t p-4 sm:p-6" bind:this={detailEl}>

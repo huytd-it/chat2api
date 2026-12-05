@@ -12,8 +12,11 @@ response:
     type: copy_button
     selector: '[data-testid="message-copy-button"]'
     quiet_ms: 600
-    fallback_quiet_ms: 15000
-    timeout_ms: 120000
+    # Agent dừng hàng chục giây khi chạy tool/duyệt web: 15s đứng yên là chốt
+    # nhầm giữa chừng. Nút Copy vẫn nhận ra được (log không có fallback) nên
+    # nâng đường lùi lên không làm chậm request bình thường.
+    fallback_quiet_ms: 60000
+    timeout_ms: 300000
     scope: after
     use_copy_result: false
 new_chat:

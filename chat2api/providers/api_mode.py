@@ -64,6 +64,10 @@ import re
 import time
 
 API_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
+# Trần tổng thời gian poll khi response vẫn còn đổi (api.poll.max_ms ghi đè).
+MAX_POLL_S = 30 * 60
+# Chờ URL trang khớp api.url_vars sau khi gửi (api.poll.url_wait_ms ghi đè).
+URL_WAIT_MS = 60000
 
 # Thay placeholder và gọi fetch trong trang. Trả về status + text thô; parse
 # JSON làm ở Python để lỗi parse còn thấy được nội dung.
@@ -283,7 +287,8 @@ def validate_api(api) -> list[str]:
     for key in ("result", "error"):
         if api.get(key) is not None and not isinstance(api[key], str):
             errs.append(f"invalid field: api.{key} (đường dẫn dạng a.b.0)")
-    for key, owner in (("timeout_ms", api), ("interval_ms", poll)):
+    for key, owner in (("timeout_ms", api), ("max_ms", api), ("url_wait_ms", api),
+                       ("interval_ms", poll), ("max_ms", poll), ("url_wait_ms", poll)):
         v = owner.get(key)
         if v is not None and (isinstance(v, bool) or not isinstance(v, int) or v <= 0):
             errs.append(f"invalid field: api.{'poll.' if owner is poll else ''}{key} (số nguyên > 0)")
@@ -395,21 +400,50 @@ async def poll_result(page, api: dict, variables: dict, deadline: float,
     result_tpl = str(api.get("result") or "")
     fresh_tpl = poll.get("fresh")
     interval = int(poll.get("interval_ms", 1500)) / 1000
+    # `deadline` tính như thời gian chờ KHÔNG có tiến triển: response poll còn
+    # đổi (LLM đang viết/suy nghĩ) thì gia hạn thêm một khoảng bằng chừng đó,
+    # tới trần `max_ms`. Câu trả lời dài hết 5–10 phút không còn bị cắt giữa chừng.
+    started = time.monotonic()
+    window = max(0.0, deadline - started)
+    max_ms = poll.get("max_ms") or api.get("max_ms")
+    hard_deadline = started + (int(max_ms) / 1000 if max_ms else max(window, MAX_POLL_S))
+    # SPA đổi URL sang /c/<id> ngay khi gửi được prompt. Quá lâu vẫn chưa có
+    # nghĩa là prompt không đi (bị đăng xuất, nút gửi khóa, site lỗi): báo rõ
+    # ngay thay vì chờ hết timeout rồi ném "response cuối: " rỗng.
+    url_wait = int(poll.get("url_wait_ms") or api.get("url_wait_ms") or URL_WAIT_MS) / 1000
     data = None
+    seen = None
     while True:
-        if time.monotonic() > deadline:
-            raise TimeoutError(f"API poll quá hạn, response cuối: {_as_text(data)[:300]}")
+        now = time.monotonic()
+        if now > deadline:
+            if data is None and api.get("url_vars"):
+                raise TimeoutError(
+                    f"API poll quá hạn: URL trang chưa từng khớp api.url_vars "
+                    f"(URL hiện tại: {page.url})")
+            raise TimeoutError(f"API poll quá hạn ({'trần max_ms' if now > hard_deadline else 'không có tiến triển'}), "
+                               f"response cuối: {_as_text(data)[:300]}")
         await asyncio.sleep(interval)
         if on_tick is not None:
             await on_tick(page)
         if api.get("url_vars"):
             found = url_vars(api, page.url)
             if found is None:
+                if data is None and time.monotonic() - started > url_wait:
+                    hint = (" — tài khoản có vẻ đã bị đăng xuất (guest)"
+                            if "guest" in str(page.url).lower() else "")
+                    raise ApiCallError(
+                        f"Sau {int(url_wait)}s URL trang vẫn chưa có "
+                        f"{', '.join(api['url_vars'])} (URL: {page.url}) — prompt có thể "
+                        f"chưa được gửi{hint}")
                 continue
             variables.update(found)
         # Sau url_vars: biến phụ có thể cần chat_id lấy từ URL.
         variables = await fetch_vars(page, api, variables)
         data = await _call(page, poll, "GET", variables)
+        snap = _as_text(data)
+        if snap != seen:
+            seen = snap
+            deadline = min(hard_deadline, max(deadline, time.monotonic() + window))
         _check_error(api, data, "poll", variables)
         if _matches(data, poll.get("fail"), variables):
             raise ApiCallError(f"API poll báo thất bại: {_as_text(data)[:300]}", _as_text(data))

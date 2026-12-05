@@ -16,8 +16,9 @@ response:
     scope: after
     use_copy_result: true
     quiet_ms: 600
-    fallback_quiet_ms: 15000
-    timeout_ms: 120000
+    # DeepThink có lúc dừng lâu giữa suy nghĩ và trả lời; 15s dễ chốt nhầm.
+    fallback_quiet_ms: 30000
+    timeout_ms: 300000
 models:
   - id: default
 login:

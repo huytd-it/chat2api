@@ -1849,6 +1849,21 @@ export async function deleteOpenAIProvider(key: string, slug: string): Promise<v
   await asJson(r);
 }
 
+/** Lấy danh sách models từ upstream (`GET {base_url}/models`) để khỏi nhập tay.
+ * Truyền `slug` khi đang sửa để server dùng lại base_url/key đã lưu. */
+export async function discoverOpenAIModels(
+  key: string,
+  data: { base_url?: string; api_key?: string; api_key_env?: string; slug?: string },
+): Promise<{ models: OpenAIModel[]; count: number }> {
+  const base = await apiBase();
+  const r = await fetch(base + "/admin/openai/discover", {
+    method: "POST",
+    headers: headers(key),
+    body: JSON.stringify(data),
+  });
+  return asJson(r);
+}
+
 export async function fetchSessions(
   key: string,
   query = "",

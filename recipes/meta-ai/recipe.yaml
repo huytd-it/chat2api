@@ -1,0 +1,50 @@
+slug: meta-ai
+url: https://www.meta.ai/
+# Dựng từ trace cc39a69b7f2a (2026-11-17, profile codex001).
+prompt:
+  # Composer của Meta AI là Lexical: lúc trang vừa tải còn <textarea> prehydration
+  # (data-ecto-composer-prehydration-input) mang CÙNG data-testid, sau khi hydrate
+  # đổi thành <div contenteditable>. `:visible` chọn đúng ô đang dùng thay vì vớ
+  # phải textarea ẩn còn sót lại trong DOM (trace thấy 2 element cùng testid).
+  input_selector: '[data-testid="composer-input"]:visible'
+  input_mode: fill
+  # Nút gửi có aria-label="Send" và data-testid riêng; bấm tường minh chắc hơn
+  # Enter vì composer Lexical (Enter có thể chèn xuống dòng tuỳ cấu hình site).
+  submit: click:[data-testid="composer-send-button"]
+response:
+  # Mỗi lượt assistant là một khối [data-testid=assistant-message], BÊN TRONG có
+  # cả thanh hành động (copy/like/dislike). Runner đọc element khớp CUỐI cùng nên
+  # nối tiếp hội thoại vẫn lấy đúng câu trả lời mới.
+  last_message_selector: '[data-testid="assistant-message"]'
+  format: markdown
+  done_signal:
+    type: copy_button
+    # Meta AI đặt aria-label="Copy response" (khớp DEFAULT_COPY_BUTTON_SELECTOR),
+    # nhưng trang còn nút copy của prompt và nút "Share prompt" nên neo tường minh
+    # vào aria-label + scope inside: thanh hành động của reply nằm TRONG
+    # [data-testid=assistant-message] (xác nhận qua ancestors trong trace).
+    selector: 'button[aria-label="Copy response"]'
+    scope: inside
+    # Nút Copy trả markdown gốc của site — lấy clipboard đúng định dạng hơn là
+    # dựng lại từ DOM.
+    use_copy_result: true
+    # Có nút Copy chắc chắn: nút không hiện thì phải chờ tiếp, KHÔNG hạ cánh về
+    # stable_text (fallback_quiet_ms: 0 tắt hẳn đường lùi).
+    fallback_quiet_ms: 0
+    quiet_ms: 800
+    timeout_ms: 300000
+new_chat:
+  # Bấm New chat trên sidebar (a href="/") thay vì tải lại trang.
+  selector: '[data-testid="new-chat-button"]'
+timing:
+  # Meta AI là SPA hydrate chậm: chờ thêm sau khi ô input hiện ra.
+  ready_delay_ms: 2000
+  input_delay_ms: 600
+  ready_timeout_ms: 30000
+models:
+  - id: default
+login:
+  strategy: round_robin
+  quota: 50
+  anon_trial_limit: 20
+keep_context: true

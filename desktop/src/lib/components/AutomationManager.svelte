@@ -8,7 +8,7 @@
   $effect(() => { $recipes; void refreshWebsites($apiKey); });
   import { apiKey, showToast } from "../stores";
   import { profiles, recipes, recipesLoading, openaiProviders, openaiProvidersLoading, refreshAfterRecipeChange, refreshAfterRecipeDelete, refreshProfiles, refreshRecipes, refreshOpenAIProviders, refreshAfterOpenAIChange } from "../sync";
-  import { closeRecipeBrowser, deleteRecipe, fetchJob, jobAction, reanalyzeRecipe, removeDomainProfile, reloadRecipe, renameRecipe, type RecipeInfo, createOpenAIProvider, updateOpenAIProvider, deleteOpenAIProvider, type OpenAIProviderInfo } from "../api";
+  import { closeRecipeBrowser, deleteRecipe, fetchJob, jobAction, reanalyzeRecipe, removeDomainProfile, reloadRecipe, renameRecipe, type RecipeInfo, createOpenAIProvider, updateOpenAIProvider, deleteOpenAIProvider, discoverOpenAIModels, type OpenAIProviderInfo } from "../api";
   import AutomationEditor from "./AutomationEditor.svelte";
   import type { WebsiteInfo } from "../api";
   import { Button } from "$lib/components/ui/button";
@@ -61,6 +61,7 @@
   let oaStream = $state(true);
   let oaBusy = $state(false);
   let oaError = $state("");
+  let oaDiscovering = $state(false);
   let deleteOpenAITarget = $state<string | null>(null);
 
   // ---- Phân tích lại bằng AI ----
@@ -259,6 +260,23 @@
   }
   function addOAModel() { oaModels = [...oaModels, { id: "", capability: "chat" }]; }
   function removeOAModel(idx: number) { oaModels = oaModels.filter((_,i)=>i!==idx); }
+  async function discoverOAModels() {
+    oaError = "";
+    if (!oaBaseUrl.trim()) { oaError = "Nhập Base URL trước khi lấy danh sách"; return; }
+    oaDiscovering = true;
+    try {
+      const data = await discoverOpenAIModels($apiKey, {
+        base_url: oaBaseUrl.trim(),
+        api_key: oaApiKey.trim() || undefined,
+        api_key_env: oaApiKeyEnv.trim() || undefined,
+        slug: editingOpenAI?.slug,
+      });
+      const caps = new Map(oaModels.map(m => [m.id.trim(), m.capability]));
+      oaModels = data.models.map(m => ({ id: m.id, capability: caps.get(m.id) ?? "chat" }));
+      showToast(`Đã lấy ${data.count} model từ upstream`);
+    } catch (e) { oaError = (e as Error).message; }
+    finally { oaDiscovering = false; }
+  }
   async function submitOpenAI() {
     oaError = "";
     const slug = oaSlug.trim().toLowerCase();
@@ -453,8 +471,12 @@
       <div class="grid gap-2">
         <div class="flex items-center justify-between">
           <Label>Models *</Label>
-          <Button variant="outline" size="sm" onclick={addOAModel}><Plus size={14}/> Thêm</Button>
+          <div class="flex gap-1.5">
+            <Button variant="outline" size="sm" onclick={discoverOAModels} disabled={oaDiscovering || !oaBaseUrl.trim()}>{#if oaDiscovering}<CircleNotch class="animate-spin" size={14}/>{:else}<Repeat size={14}/>{/if} {oaDiscovering ? "Đang lấy..." : "Lấy danh sách"}</Button>
+            <Button variant="outline" size="sm" onclick={addOAModel}><Plus size={14}/> Thêm</Button>
+          </div>
         </div>
+        <p class="text-[11px] text-muted-foreground">Bấm “Lấy danh sách” để nạp models từ <span class="font-mono">GET {"{base_url}"}/models</span> — lưu xong dùng ngay trong combo.</p>
         {#each oaModels as m, idx}
           <div class="flex gap-2 items-center">
             <Input class="flex-1 font-data" placeholder="gpt-4o-mini" bind:value={m.id} />

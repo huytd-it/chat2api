@@ -109,7 +109,8 @@ class RecipeDoneSignalSpec(BaseModel):
     type: str = "stable_text"     # stable_text | selector_appear | selector_disappear | copy_button
     selector: str | None = None
     quiet_ms: int | None = None
-    timeout_ms: int | None = None
+    timeout_ms: int | None = None           # chờ tối đa khi KHÔNG có chữ mới
+    max_ms: int | None = None               # trần tổng thời gian, mặc định 30 phút
     scope: str | None = None                # copy_button: after | inside | page
     use_copy_result: bool | None = None
     exclude: str | None = None              # loại nút Copy không thuộc reply
@@ -495,6 +496,14 @@ class ComboUpdateRequest(BaseModel):
 class OpenAIModelSpec(BaseModel):
     id: str
     capability: str | None = "chat"
+
+
+class OpenAIModelDiscoverRequest(BaseModel):
+    base_url: str | None = None
+    api_key: str | None = None
+    api_key_env: str | None = None
+    # Slug provider đã lưu: để trống base_url/key thì lấy từ DB (sửa provider).
+    slug: str | None = None
 
 
 class OpenAIProviderCreateRequest(BaseModel):
